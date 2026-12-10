@@ -65,6 +65,36 @@ export ANDROID_HOME=/path/to/android-sdk
 
 也可以让 GitHub Actions 构建：推送后在 Actions 页面的 Artifacts 里下载 APK。
 
+## 正式发布与签名
+
+仓库里不带任何私钥。日常构建用自动生成的调试签名；正式发布走 `release` 工作流。
+
+先在 **Settings → Secrets and variables → Actions** 配置四个 Secret：
+
+| Secret | 内容 |
+|---|---|
+| `KEYSTORE_BASE64` | `base64 -w0 release.jks` 的输出 |
+| `KEYSTORE_PASSWORD` | keystore 口令 |
+| `KEY_ALIAS` | 密钥别名 |
+| `KEY_PASSWORD` | 密钥口令 |
+
+然后打 tag 推送：
+
+```sh
+git tag v1.9
+git push origin v1.9
+```
+
+`release` 工作流会用正式密钥签名、生成 APK 并创建 GitHub Release。
+`versionCode` 取 workflow 运行序号（单调递增），`versionName` 取 tag 去掉 `v`。
+
+本地用同一套密钥构建：
+
+```sh
+KEYSTORE=/path/release.jks KS_PASS=*** KEY_ALIAS=*** KEY_PASS=*** \
+  VERSION_CODE=9 VERSION_NAME=1.9 ./build.sh
+```
+
 ## 安装
 
 ```sh

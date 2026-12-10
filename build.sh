@@ -13,7 +13,9 @@ cd "$(dirname "$0")"
 
 MIN_SDK=26
 TARGET_SDK=34
-OUT_APK=MuteSwitch.apk
+OUT_APK="${OUT_APK:-MuteSwitch.apk}"
+VERSION_CODE="${VERSION_CODE:-9}"
+VERSION_NAME="${VERSION_NAME:-1.8}"
 ARCH=$(uname -m)
 
 # ---------- 定位 SDK ----------
@@ -72,7 +74,7 @@ echo "== 2/6 link resources"
   --java build/gen \
   --min-sdk-version "$MIN_SDK" \
   --target-sdk-version "$TARGET_SDK" \
-  --version-code 9 --version-name 1.8 \
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
   build/res.zip
 
 echo "== 3/6 javac"
