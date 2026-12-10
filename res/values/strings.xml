@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">静音开关</string>
+    <string name="alias_on">静音开关</string>
+    <string name="alias_off">已静音</string>
+    <string name="tile_name">静音</string>
+</resources>
