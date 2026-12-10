@@ -4,4 +4,10 @@
     <string name="alias_on">静音开关</string>
     <string name="alias_off">已静音</string>
     <string name="tile_name">静音</string>
+    <string name="tile_mute">静音</string>
+    <string name="tile_muted">已静音</string>
+    <string name="toast_muted">已静音</string>
+    <string name="toast_unmuted">已恢复音量</string>
+    <string name="toast_allow_notif">允许通知后再点一下</string>
+    <string name="toast_need_policy">没拿到勿扰权限，铃声可能还在响</string>
 </resources>

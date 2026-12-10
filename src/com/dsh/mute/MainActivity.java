@@ -23,22 +23,17 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // 通知权限是勿扰权限列表里出现本应用的前提（Android 13+）。
+        // 通知权限是部分 ROM 在「勿扰权限」列表里显示本应用的前提（Android 13+）。
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF);
-            Toast.makeText(this, "允许通知后再点一下", Toast.LENGTH_LONG).show();
+            toast(R.string.toast_allow_notif);
             return;
         }
 
         final boolean on = !MuteCore.isMuted(this);
         final boolean ok = MuteCore.setMuted(this, on);
-
-        if (!ok) {
-            Toast.makeText(this, "系统没允许改音量，请打开「勿扰」权限", Toast.LENGTH_LONG).show();
-        } else {
-            Toast.makeText(this, on ? "已静音" : "已恢复音量", Toast.LENGTH_SHORT).show();
-        }
+        toast(on ? R.string.toast_muted : R.string.toast_unmuted);
         finish();
 
         final Context app = getApplicationContext();
@@ -46,7 +41,8 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 MuteCore.updateAlias(app, on);
-                if (!ok) {
+                if (on && !ok) {
+                    toastFromApp(app, R.string.toast_need_policy);
                     try {
                         Intent i = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -57,12 +53,18 @@ public class MainActivity extends Activity {
         }, 350);
     }
 
+    private void toast(int res) {
+        Toast.makeText(this, res, Toast.LENGTH_SHORT).show();
+    }
+
+    private static void toastFromApp(Context c, int res) {
+        Toast.makeText(c, res, Toast.LENGTH_LONG).show();
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_NOTIF) {
-            finish();
-        }
+        if (requestCode == REQ_NOTIF) finish();
     }
 
     @Override

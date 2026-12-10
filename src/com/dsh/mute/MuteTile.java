@@ -3,7 +3,7 @@ package com.dsh.mute;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
-/** 下拉快捷面板里的静音拨片。 */
+/** 下拉快捷面板里的静音拨片，状态与桌面图标一致。 */
 public class MuteTile extends TileService {
 
     @Override
@@ -32,7 +32,7 @@ public class MuteTile extends TileService {
         if (tile == null) return;
         boolean on = MuteCore.isMuted(this);
         tile.setState(on ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        tile.setLabel(on ? "已静音" : "静音");
+        tile.setLabel(getString(on ? R.string.tile_muted : R.string.tile_mute));
         tile.updateTile();
     }
 }

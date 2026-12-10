@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
+import android.os.Build;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -13,15 +14,22 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** 完全免 root：勿扰权限负责铃声与通知，AudioManager 负责各条音量流。 */
+/**
+ * 静音/恢复的核心。设计目标是通用：
+ * <ul>
+ *   <li>能直接改音量流就改（大多数 AOSP 系 ROM 允许修改媒体音量）</li>
+ *   <li>改不动的再用勿扰「完全静默」兜住</li>
+ *   <li>状态一律以系统真值为准，重启、被别的应用改动后不会错乱</li>
+ * </ul>
+ * 全部逻辑不需要 root。
+ */
 public final class MuteCore {
 
     private static final String PREF = "mute_state";
-    private static final String KEY_ON = "muted";
     private static final String KEY_BACKUP = "backup";
-    private static final String KEY_POLICY_ASKED = "policy_asked";
+    private static final String KEY_BACKUP_DND = "backup_dnd";
 
-    /** AudioManager.STREAM_BLUETOOTH_SCO = 6（部分平台 jar 未导出该常量）。 */
+    /** AudioManager.STREAM_BLUETOOTH_SCO 的值（部分平台 jar 未导出该常量）。 */
     private static final int STREAM_BT_SCO = 6;
 
     private static final int[] STREAMS = new int[] {
@@ -43,41 +51,75 @@ public final class MuteCore {
         return c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
 
-    public static boolean isMuted(Context c) {
-        return prefs(c).getBoolean(KEY_ON, false);
+    private static AudioManager audio(Context c) {
+        return (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
     }
 
+    private static NotificationManager notifier(Context c) {
+        return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+    }
+
+    // ---------------------------------------------------------------- 状态
+
     public static boolean hasPolicyAccess(Context c) {
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationManager nm = notifier(c);
         return nm != null && nm.isNotificationPolicyAccessGranted();
     }
 
+    /** 勿扰是否处于「完全静默」。 */
+    public static boolean isDndSilent(Context c) {
+        try {
+            NotificationManager nm = notifier(c);
+            return nm != null
+                    && nm.getCurrentInterruptionFilter() == NotificationManager.INTERRUPTION_FILTER_NONE;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 是否所有音量流都已经在最小值。 */
+    public static boolean allStreamsSilent(Context c) {
+        AudioManager am = audio(c);
+        if (am == null) return false;
+        boolean anyLoud = false;
+        for (int s : STREAMS) {
+            try {
+                if (am.getStreamVolume(s) > minOf(am, s)) anyLoud = true;
+            } catch (Exception ignored) {}
+        }
+        return !anyLoud;
+    }
+
+    /** 系统真值：勿扰完全静默，或者所有流都压到底。 */
+    public static boolean isMuted(Context c) {
+        return isDndSilent(c) || allStreamsSilent(c);
+    }
+
+    // ---------------------------------------------------------------- 切换
+
     /**
-     * 切换静音。返回 true 表示真正静音成功（勿扰已切到完全静默，或所有音量流都压到最小）。
+     * @return true 表示这次切换真正生效（静音时至少有一种手段成功）。
      */
     public static boolean setMuted(Context c, boolean on) {
-        AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        AudioManager am = audio(c);
+        NotificationManager nm = notifier(c);
         SharedPreferences sp = prefs(c);
-        boolean policy = nm != null && nm.isNotificationPolicyAccessGranted();
-        StringBuilder log = new StringBuilder(time()).append(" -> ").append(on ? "MUTE" : "UNMUTE")
-                .append(" policy=").append(policy).append('\n');
+        StringBuilder log = new StringBuilder(time())
+                .append(" -> ").append(on ? "MUTE" : "UNMUTE")
+                .append(" sdk=").append(Build.VERSION.SDK_INT)
+                .append(" policy=").append(hasPolicyAccess(c)).append('\n');
 
         boolean dndOk = false;
         boolean volOk = true;
 
         if (on) {
-            if (!sp.getBoolean(KEY_ON, false)) {
-                sp.edit().putString(KEY_BACKUP, backup(am)).apply();
+            if (sp.getString(KEY_BACKUP, "").isEmpty()) {
+                sp.edit()
+                        .putString(KEY_BACKUP, backup(am))
+                        .putInt(KEY_BACKUP_DND, currentFilter(nm))
+                        .apply();
             }
-            // 不看 isNotificationPolicyAccessGranted 的结果，直接试：某些 ROM 这个查询不准。
-            try {
-                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE);
-                dndOk = true;
-                log.append("dnd=NONE ok (policy flag=").append(policy).append(")\n");
-            } catch (Exception e) {
-                log.append("dnd fail ").append(e.getClass().getSimpleName()).append('\n');
-            }
+            dndOk = silenceDnd(nm, log);
             try {
                 am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
                 log.append("ringer=SILENT ok\n");
@@ -85,42 +127,89 @@ public final class MuteCore {
                 log.append("ringer fail ").append(e.getClass().getSimpleName()).append('\n');
             }
             for (int s : STREAMS) {
-                boolean ok = muteStream(am, s, log);
-                if (!ok) volOk = false;
+                if (!muteStream(am, s, log)) volOk = false;
             }
         } else {
-            try {
-                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL);
-            } catch (Exception ignored) {}
+            restoreDnd(nm, sp.getInt(KEY_BACKUP_DND, NotificationManager.INTERRUPTION_FILTER_ALL), log);
             try {
                 am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
             } catch (Exception ignored) {}
-            restore(am, sp.getString(KEY_BACKUP, ""));
-            log.append("restored\n");
-            volOk = true;
+            restore(am, sp.getString(KEY_BACKUP, ""), log);
+            sp.edit().remove(KEY_BACKUP).remove(KEY_BACKUP_DND).apply();
         }
-        sp.edit().putBoolean(KEY_ON, on).apply();
+
         writeLog(c, log.toString());
         return !on || dndOk || volOk;
     }
 
-    private static boolean muteStream(AudioManager am, int stream, StringBuilder log) {
-        int min = 0;
+    private static boolean silenceDnd(NotificationManager nm, StringBuilder log) {
+        if (nm == null) return false;
         try {
-            min = am.getStreamMinVolume(stream);
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE);
+            log.append("dnd=NONE ok\n");
+            return true;
+        } catch (Exception e) {
+            log.append("dnd fail ").append(e.getClass().getSimpleName()).append('\n');
+            return false;
+        }
+    }
+
+    private static void restoreDnd(NotificationManager nm, int filter, StringBuilder log) {
+        if (nm == null) return;
+        try {
+            nm.setInterruptionFilter(filter == NotificationManager.INTERRUPTION_FILTER_NONE
+                    ? NotificationManager.INTERRUPTION_FILTER_ALL : filter);
+            log.append("dnd=restore(").append(filter).append(") ok\n");
+        } catch (Exception e) {
+            log.append("dnd restore fail ").append(e.getClass().getSimpleName()).append('\n');
+        }
+    }
+
+    private static int currentFilter(NotificationManager nm) {
+        try {
+            return nm == null ? NotificationManager.INTERRUPTION_FILTER_ALL
+                    : nm.getCurrentInterruptionFilter();
+        } catch (Exception e) {
+            return NotificationManager.INTERRUPTION_FILTER_ALL;
+        }
+    }
+
+    private static int minOf(AudioManager am, int stream) {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) return am.getStreamMinVolume(stream);
         } catch (Exception ignored) {}
+        return 0;
+    }
+
+    private static boolean muteStream(AudioManager am, int stream, StringBuilder log) {
+        int min = minOf(am, stream);
+        int start;
+        try {
+            start = am.getStreamVolume(stream);
+        } catch (Exception e) {
+            log.append('s').append(stream).append(" unreadable\n");
+            return true;
+        }
         try {
             am.setStreamVolume(stream, min, 0);
         } catch (Exception ignored) {}
-        int v = am.getStreamVolume(stream);
-        int start = v;
+        int v = start;
+        try {
+            v = am.getStreamVolume(stream);
+        } catch (Exception ignored) {}
+        // 有些 ROM 忽略 setStreamVolume，但对逐级降低放行
         for (int i = 0; i < 40 && v > min; i++) {
             try {
                 am.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0);
             } catch (Exception e) {
                 break;
             }
-            int nv = am.getStreamVolume(stream);
+            int nv;
+            try {
+                nv = am.getStreamVolume(stream);
+            } catch (Exception e) {
+                break;
+            }
             if (nv == v) break;
             v = nv;
         }
@@ -139,7 +228,11 @@ public final class MuteCore {
         return sb.toString();
     }
 
-    private static void restore(AudioManager am, String data) {
+    private static void restore(AudioManager am, String data, StringBuilder log) {
+        if (data == null || data.isEmpty()) {
+            log.append("no backup\n");
+            return;
+        }
         for (String part : data.split(";")) {
             int i = part.indexOf(':');
             if (i <= 0) continue;
@@ -148,7 +241,10 @@ public final class MuteCore {
                         Integer.parseInt(part.substring(i + 1)), 0);
             } catch (Exception ignored) {}
         }
+        log.append("restored\n");
     }
+
+    // ---------------------------------------------------------------- 图标
 
     /** 桌面图标跟随状态：只留一个启用的 alias。 */
     public static void updateAlias(Context c, boolean muted) {
@@ -162,6 +258,8 @@ public final class MuteCore {
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
         } catch (Exception ignored) {}
     }
+
+    // ---------------------------------------------------------------- 杂项
 
     private static String time() {
         return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
