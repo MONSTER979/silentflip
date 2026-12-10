@@ -4,6 +4,7 @@
     <string name="alias_on">MuteFlip</string>
     <string name="alias_off">Muted</string>
     <string name="tile_name">Mute</string>
+    <string name="widget_desc">Tap to flip between Mute and Muted</string>
     <string name="tile_mute">Mute</string>
     <string name="tile_muted">Muted</string>
     <string name="toast_muted">已静音</string>
