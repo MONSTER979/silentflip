@@ -17,11 +17,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # ubuntu runner 自带 Android SDK（ANDROID_HOME 已设），只需补装这两个包
-      - name: Install SDK packages
+      # ubuntu runner 自带 Android SDK；能补装就补装，装不上就用它自带的版本
+      - name: Prepare SDK
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then
+            yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+            "$SDKM" "platforms;android-34" "build-tools;34.0.0" || echo "sdkmanager 失败，用自带版本继续"
+          fi
+          echo "--- platforms:"; ls "$SDK_ROOT/platforms" || true
+          echo "--- build-tools:"; ls "$SDK_ROOT/build-tools" || true
 
       - name: Build APK
         run: |
