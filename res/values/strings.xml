@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">静音开关</string>
-    <string name="alias_on">静音开关</string>
-    <string name="alias_off">已静音</string>
-    <string name="tile_name">静音</string>
-    <string name="tile_mute">静音</string>
-    <string name="tile_muted">已静音</string>
+    <string name="app_name">MuteFlip</string>
+    <string name="alias_on">MuteFlip</string>
+    <string name="alias_off">Muted</string>
+    <string name="tile_name">Mute</string>
+    <string name="tile_mute">Mute</string>
+    <string name="tile_muted">Muted</string>
     <string name="toast_muted">已静音</string>
     <string name="toast_unmuted">已恢复音量</string>
-    <string name="toast_allow_notif">允许通知后再点一下</string>
+    <string name="toast_allow_notif">Allow notifications, then tap again</string>
     <string name="toast_need_policy">没拿到勿扰权限，铃声可能还在响</string>
     <string name="toast_need_write">允许「修改系统设置」后才能连振动一起关掉</string>
 </resources>
