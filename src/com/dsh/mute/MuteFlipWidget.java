@@ -47,12 +47,12 @@ public class MuteFlipWidget extends AppWidgetProvider {
 
         MuteCore.setMuted(app, target);
         MuteCore.updateAlias(app, target);
-        playAnimation(app, !target, target, pending);
+        playAnimation(app, target, pending);
     }
 
-    /** 从 fromMuted 状态过渡到 toMuted 状态，逐帧刷新。 */
-    private void playAnimation(final Context c, final boolean fromMuted,
-                               final boolean toMuted, final PendingResult pending) {
+    /** 逐帧刷新到目标状态。 */
+    private void playAnimation(final Context c, final boolean toMuted,
+                               final PendingResult pending) {
         final AppWidgetManager manager = AppWidgetManager.getInstance(c);
         final int[] ids = manager.getAppWidgetIds(new ComponentName(c, MuteFlipWidget.class));
         if (ids.length == 0) {
@@ -69,7 +69,7 @@ public class MuteFlipWidget extends AppWidgetProvider {
                 float t = elapsed / (float) (FRAMES * FRAME_MS);
                 if (t > 1f) t = 1f;
 
-                RemoteViews rv = build(c, fromMuted, toMuted, t);
+                RemoteViews rv = build(c, toMuted, t);
                 for (int id : ids) manager.updateAppWidget(id, rv);
 
                 if (t < 1f) {
@@ -86,16 +86,16 @@ public class MuteFlipWidget extends AppWidgetProvider {
 
     // ------------------------------------------------------------------ 视图
 
+    /**
+     * @param muted 目标状态（true = 已静音）
+     * @param t     动画进度，1 表示已落定
+     */
     private static RemoteViews build(Context c, boolean muted, float t) {
-        return build(c, muted, muted, t);
-    }
-
-    private static RemoteViews build(Context c, boolean from, boolean to, float t) {
         RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_muteflip);
-        rv.setImageViewBitmap(R.id.widget_image, render(c, from, to, ease(t)));
+        rv.setImageViewBitmap(R.id.widget_image, render(c, muted, ease(t)));
         rv.setOnClickPendingIntent(R.id.widget_root, toggleIntent(c));
         rv.setContentDescription(R.id.widget_root,
-                c.getString(to ? R.string.tile_muted : R.string.tile_mute));
+                c.getString(muted ? R.string.tile_muted : R.string.tile_mute));
         return rv;
     }
 
@@ -115,7 +115,7 @@ public class MuteFlipWidget extends AppWidgetProvider {
 
     // ------------------------------------------------------------------ 绘制
 
-    static Bitmap render(Context c, boolean fromMuted, boolean toMuted, float t) {
+    static Bitmap render(Context c, boolean muted, float t) {
         int size = Math.round(96 * c.getResources().getDisplayMetrics().density);
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(bmp);
@@ -130,8 +130,8 @@ public class MuteFlipWidget extends AppWidgetProvider {
         p.setColor(0xFF15171B);
         cv.drawRoundRect(rect, radius, radius, p);
 
-        // 描边：绿(有声) ↔ 红(静音)，随进度过渡
-        float mix = fromMuted ? (1f - t) : t;
+        // mix = 静音视觉程度：有声 0，静音 1
+        float mix = muted ? t : (1f - t);
         if (mix < 0f) mix = 0f;
         if (mix > 1f) mix = 1f;
         int ring = blend(0xFF7CD992, 0xFFFF5252, mix);
