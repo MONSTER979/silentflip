@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -40,6 +41,14 @@ public class MainActivity extends Activity {
         if (on && !ok) {
             Toast.makeText(getApplicationContext(), R.string.toast_need_policy, Toast.LENGTH_LONG).show();
             openPolicySettings(this);
+            return;
+        }
+
+        // 关振动需要「修改系统设置」权限，第一次静音时引导一次。
+        if (on && MuteCore.shouldAskWriteSettings(this)) {
+            MuteCore.markAskedWriteSettings(this);
+            Toast.makeText(getApplicationContext(), R.string.toast_need_write, Toast.LENGTH_LONG).show();
+            openWriteSettings(this);
         }
     }
 
@@ -55,6 +64,15 @@ public class MainActivity extends Activity {
     private static void openPolicySettings(Context c) {
         try {
             Intent i = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        } catch (Exception ignored) {}
+    }
+
+    private static void openWriteSettings(Context c) {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                    .setData(Uri.parse("package:" + c.getPackageName()))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             c.startActivity(i);
         } catch (Exception ignored) {}

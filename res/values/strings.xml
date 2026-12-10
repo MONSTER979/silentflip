@@ -10,4 +10,5 @@
     <string name="toast_unmuted">已恢复音量</string>
     <string name="toast_allow_notif">允许通知后再点一下</string>
     <string name="toast_need_policy">没拿到勿扰权限，铃声可能还在响</string>
+    <string name="toast_need_write">允许「修改系统设置」后才能连振动一起关掉</string>
 </resources>

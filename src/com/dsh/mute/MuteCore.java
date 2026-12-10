@@ -4,9 +4,11 @@ import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.ContentResolver;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.os.Build;
+import android.provider.Settings;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -28,6 +30,10 @@ public final class MuteCore {
     private static final String PREF = "mute_state";
     private static final String KEY_BACKUP = "backup";
     private static final String KEY_BACKUP_DND = "backup_dnd";
+    private static final String KEY_BACKUP_VIB = "backup_vib";
+    private static final String KEY_BACKUP_HAPTIC = "backup_haptic";
+    private static final String KEY_BACKUP_VIB_RING = "backup_vib_ring";
+    private static final String KEY_ASKED_WRITE = "asked_write_settings";
 
     /** AudioManager.STREAM_BLUETOOTH_SCO 的值（部分平台 jar 未导出该常量）。 */
     private static final int STREAM_BT_SCO = 6;
@@ -119,6 +125,7 @@ public final class MuteCore {
                         .putInt(KEY_BACKUP_DND, currentFilter(nm))
                         .apply();
             }
+            quietVibration(c, sp, true, log);
             dndOk = silenceDnd(nm, log);
             try {
                 am.setRingerMode(AudioManager.RINGER_MODE_SILENT);
@@ -135,7 +142,10 @@ public final class MuteCore {
                 am.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
             } catch (Exception ignored) {}
             restore(am, sp.getString(KEY_BACKUP, ""), log);
-            sp.edit().remove(KEY_BACKUP).remove(KEY_BACKUP_DND).apply();
+            quietVibration(c, sp, false, log);
+            sp.edit().remove(KEY_BACKUP).remove(KEY_BACKUP_DND)
+                    .remove(KEY_BACKUP_VIB).remove(KEY_BACKUP_HAPTIC)
+                    .remove(KEY_BACKUP_VIB_RING).apply();
         }
 
         writeLog(c, log.toString());
@@ -179,6 +189,67 @@ public final class MuteCore {
             if (Build.VERSION.SDK_INT >= 28) return am.getStreamMinVolume(stream);
         } catch (Exception ignored) {}
         return 0;
+    }
+
+    /** 是否拿到「修改系统设置」权限（关振动需要它）。 */
+    public static boolean canWriteSettings(Context c) {
+        try {
+            return Settings.System.canWrite(c);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean shouldAskWriteSettings(Context c) {
+        return !canWriteSettings(c) && !prefs(c).getBoolean(KEY_ASKED_WRITE, false);
+    }
+
+    public static void markAskedWriteSettings(Context c) {
+        prefs(c).edit().putBoolean(KEY_ASKED_WRITE, true).apply();
+    }
+
+    /**
+     * 振动开关：震动总开关、触摸振动、来电振动。
+     * 静音时全部关掉（连点图标都不会震），恢复时按备份还原。
+     */
+    private static void quietVibration(Context c, SharedPreferences sp, boolean quiet, StringBuilder log) {
+        if (!canWriteSettings(c)) {
+            log.append("vibration skipped (no write settings)\n");
+            return;
+        }
+        ContentResolver cr = c.getContentResolver();
+        if (quiet) {
+            if (!sp.contains(KEY_BACKUP_VIB)) {
+                sp.edit()
+                        .putInt(KEY_BACKUP_VIB, getInt(cr, Settings.System.VIBRATE_ON, 1))
+                        .putInt(KEY_BACKUP_HAPTIC, getInt(cr, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1))
+                        .putInt(KEY_BACKUP_VIB_RING, getInt(cr, Settings.System.VIBRATE_WHEN_RINGING, 1))
+                        .apply();
+            }
+            putInt(cr, Settings.System.VIBRATE_ON, 0);
+            putInt(cr, Settings.System.HAPTIC_FEEDBACK_ENABLED, 0);
+            putInt(cr, Settings.System.VIBRATE_WHEN_RINGING, 0);
+            log.append("vibration=off (total/haptic/ringing)\n");
+        } else {
+            putInt(cr, Settings.System.VIBRATE_ON, sp.getInt(KEY_BACKUP_VIB, 1));
+            putInt(cr, Settings.System.HAPTIC_FEEDBACK_ENABLED, sp.getInt(KEY_BACKUP_HAPTIC, 1));
+            putInt(cr, Settings.System.VIBRATE_WHEN_RINGING, sp.getInt(KEY_BACKUP_VIB_RING, 1));
+            log.append("vibration=restored\n");
+        }
+    }
+
+    private static int getInt(ContentResolver cr, String key, int def) {
+        try {
+            return Settings.System.getInt(cr, key, def);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private static void putInt(ContentResolver cr, String key, int value) {
+        try {
+            Settings.System.putInt(cr, key, value);
+        } catch (Exception ignored) {}
     }
 
     private static boolean muteStream(AudioManager am, int stream, StringBuilder log) {

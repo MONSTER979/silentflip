@@ -72,7 +72,7 @@ echo "== 2/6 link resources"
   --java build/gen \
   --min-sdk-version "$MIN_SDK" \
   --target-sdk-version "$TARGET_SDK" \
-  --version-code 3 --version-name 1.2 \
+  --version-code 4 --version-name 1.3 \
   build/res.zip
 
 echo "== 3/6 javac"
