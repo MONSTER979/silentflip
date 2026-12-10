@@ -19,15 +19,23 @@ import android.os.SystemClock;
 import android.widget.RemoteViews;
 
 /**
- * 桌面拨片小部件：点击切换静音，并播放一段拨片动画（斜线生长 + 图标回弹）。
- * 动画靠逐帧重绘位图实现 —— RemoteViews 不支持自定义动画。
+ * 桌面拨片小部件：点一下切换静音，同时播放拨片动画。
+ *
+ * 性能要点：
+ * - 点击后立刻开始动画（不等系统调用），真正的静音在后台线程跑，两者并行
+ * - 复用同一张 Bitmap 逐帧重绘，避免每次分配 200 KB
+ * - PendingIntent 静态缓存，点击路径上不再新建对象
  */
 public class MuteFlipWidget extends AppWidgetProvider {
 
     static final String ACTION_TOGGLE = "com.dsh.mute.action.WIDGET_TOGGLE";
 
-    private static final int FRAMES = 10;
-    private static final long FRAME_MS = 42;
+    private static final int FRAMES = 8;
+    private static final long FRAME_MS = 44;
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static PendingIntent sToggleIntent;
+    private static Bitmap sBitmap;
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
@@ -41,47 +49,46 @@ public class MuteFlipWidget extends AppWidgetProvider {
         super.onReceive(context, intent);
         if (!ACTION_TOGGLE.equals(intent.getAction())) return;
 
-        final PendingResult pending = goAsync();
         final Context app = context.getApplicationContext();
+        final PendingResult pending = goAsync();
         final boolean target = !MuteCore.isMuted(context);
 
-        MuteCore.setMuted(app, target);
-        MuteCore.updateAlias(app, target);
-        playAnimation(app, target, pending);
+        // 1) 动画立刻开始，点击就有反馈
+        animate(app, target, pending);
+
+        // 2) 真正的静音在后台跑，不挡动画
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                MuteCore.setMuted(app, target);
+                MuteCore.updateAlias(app, target);
+            }
+        }, "mute-toggle").start();
     }
 
-    /** 逐帧刷新到目标状态。 */
-    private void playAnimation(final Context c, final boolean toMuted,
-                               final PendingResult pending) {
+    private void animate(final Context c, final boolean target, final PendingResult pending) {
         final AppWidgetManager manager = AppWidgetManager.getInstance(c);
         final int[] ids = manager.getAppWidgetIds(new ComponentName(c, MuteFlipWidget.class));
         if (ids.length == 0) {
             pending.finish();
             return;
         }
-        final Handler handler = new Handler(Looper.getMainLooper());
         final long start = SystemClock.uptimeMillis();
-
         Runnable tick = new Runnable() {
             @Override
             public void run() {
-                long elapsed = SystemClock.uptimeMillis() - start;
-                float t = elapsed / (float) (FRAMES * FRAME_MS);
-                if (t > 1f) t = 1f;
-
-                RemoteViews rv = build(c, toMuted, t);
+                int frame = (int) ((SystemClock.uptimeMillis() - start) / FRAME_MS);
+                if (frame > FRAMES) frame = FRAMES;
+                RemoteViews rv = build(c, target, frame / (float) FRAMES);
                 for (int id : ids) manager.updateAppWidget(id, rv);
-
-                if (t < 1f) {
-                    handler.postDelayed(this, FRAME_MS);
+                if (frame < FRAMES) {
+                    MAIN.postDelayed(this, FRAME_MS);
                 } else {
-                    RemoteViews settled = build(c, toMuted, 1f);
-                    for (int id : ids) manager.updateAppWidget(id, settled);
                     pending.finish();
                 }
             }
         };
-        handler.post(tick);
+        MAIN.post(tick);
     }
 
     // ------------------------------------------------------------------ 视图
@@ -100,13 +107,16 @@ public class MuteFlipWidget extends AppWidgetProvider {
     }
 
     private static PendingIntent toggleIntent(Context c) {
-        Intent i = new Intent(c, MuteFlipWidget.class).setAction(ACTION_TOGGLE);
-        return PendingIntent.getBroadcast(c, 0, i,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (sToggleIntent == null) {
+            Intent i = new Intent(c, MuteFlipWidget.class).setAction(ACTION_TOGGLE);
+            sToggleIntent = PendingIntent.getBroadcast(c, 0, i,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        }
+        return sToggleIntent;
     }
 
     private static float ease(float t) {
-        // easeOutBack，拨片落位时有一点回弹
+        // easeOutBack，落位时带一点回弹
         float c1 = 1.70158f;
         float c3 = c1 + 1f;
         float x = t - 1f;
@@ -115,18 +125,25 @@ public class MuteFlipWidget extends AppWidgetProvider {
 
     // ------------------------------------------------------------------ 绘制
 
+    private static Bitmap bitmapFor(Context c) {
+        int size = Math.round(80 * c.getResources().getDisplayMetrics().density);
+        if (sBitmap == null || sBitmap.getWidth() != size) {
+            sBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        }
+        sBitmap.eraseColor(Color.TRANSPARENT);
+        return sBitmap;
+    }
+
     static Bitmap render(Context c, boolean muted, float t) {
-        int size = Math.round(96 * c.getResources().getDisplayMetrics().density);
-        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Bitmap bmp = bitmapFor(c);
         Canvas cv = new Canvas(bmp);
-        float s = size;
+        float s = bmp.getWidth();
         float pad = s * 0.05f;
         RectF rect = new RectF(pad, pad, s - pad, s - pad);
         float radius = s * 0.26f;
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         // 底板
-        p.setStyle(Paint.Style.FILL);
         p.setColor(0xFF15171B);
         cv.drawRoundRect(rect, radius, radius, p);
 
@@ -134,27 +151,25 @@ public class MuteFlipWidget extends AppWidgetProvider {
         float mix = muted ? t : (1f - t);
         if (mix < 0f) mix = 0f;
         if (mix > 1f) mix = 1f;
-        int ring = blend(0xFF7CD992, 0xFFFF5252, mix);
+
+        // 描边：绿(有声) ↔ 红(静音)
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(s * 0.032f);
-        p.setColor(ring);
+        p.setColor(blend(0xFF7CD992, 0xFFFF5252, mix));
         cv.drawRoundRect(rect, radius, radius, p);
         p.setStyle(Paint.Style.FILL);
 
-        // 拨片整体做轻微回弹缩放
+        // 轻微回弹缩放
         float scale = 1f + 0.06f * (float) Math.sin(Math.PI * Math.min(1f, t));
         cv.save();
         cv.scale(scale, scale, s / 2f, s / 2f);
-
         drawHorn(cv, p, s, mix);
         drawSlash(cv, p, s, mix);
-
         cv.restore();
         return bmp;
     }
 
     private static void drawHorn(Canvas cv, Paint p, float s, float mix) {
-        // 24x24 视口的喇叭
         Path horn = new Path();
         horn.moveTo(3f, 9f);
         horn.lineTo(3f, 15f);
@@ -173,7 +188,6 @@ public class MuteFlipWidget extends AppWidgetProvider {
         p.setColor(blend(0xFFFFFFFF, 0xFF9AA0A6, mix));
         cv.drawPath(horn, p);
 
-        // 声波，静音时淡出
         int waves = blendAlpha(0xFF7CD992, 1f - mix);
         if ((waves >>> 24) > 8) {
             p.setStyle(Paint.Style.STROKE);
@@ -196,18 +210,14 @@ public class MuteFlipWidget extends AppWidgetProvider {
         float y1 = s * 0.25f;
         float x2 = s * 0.79f;
         float y2 = s * 0.75f;
-        float ex = x1 + (x2 - x1) * mix;
-        float ey = y1 + (y2 - y1) * mix;
 
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeWidth(s * 0.052f);
         p.setColor(0xFFFF5252);
-        cv.drawLine(x1, y1, ex, ey, p);
+        cv.drawLine(x1, y1, x1 + (x2 - x1) * mix, y1 + (y2 - y1) * mix, p);
         p.setStyle(Paint.Style.FILL);
     }
-
-    // ------------------------------------------------------------------ 颜色
 
     private static int blend(int from, int to, float t) {
         float a = Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t;

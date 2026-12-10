@@ -8,48 +8,65 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.widget.Toast;
 
 /**
  * 桌面图标点一下 = 切换静音。
- * 使用 Theme.NoDisplay：完全不创建窗口，点击图标不会有任何页面闪现。
- * 因此 onCreate 的每条分支都必须立刻 finish。
+ * Theme.NoDisplay：不创建窗口，点击没有页面闪现。
+ * 全部活儿丢到后台线程，onCreate 立刻返回，点击手感是即时的。
  */
 public class MainActivity extends Activity {
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // 通知权限只影响「勿扰权限」列表里的可见性，不给的话去设置里手动开。
+        final Context app = getApplicationContext();
+
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, R.string.toast_allow_notif, Toast.LENGTH_LONG).show();
+            toast(app, R.string.toast_allow_notif, Toast.LENGTH_LONG);
             finish();
-            openNotificationSettings(this);
+            openNotificationSettings(app);
             return;
         }
 
-        final boolean on = !MuteCore.isMuted(this);
-        final boolean ok = MuteCore.setMuted(this, on);
-        Toast.makeText(this, on ? R.string.toast_muted : R.string.toast_unmuted, Toast.LENGTH_SHORT).show();
         finish();
-        // finish 之后立即切换图标，避免 Activity 生命周期打断
-        MuteCore.updateAlias(this, on);
 
-        if (on && !ok) {
-            Toast.makeText(getApplicationContext(), R.string.toast_need_policy, Toast.LENGTH_LONG).show();
-            openPolicySettings(this);
-            return;
-        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean on = !MuteCore.isMuted(app);
+                final boolean ok = MuteCore.setMuted(app, on);
+                MuteCore.updateAlias(app, on);
 
-        // 关振动需要「修改系统设置」权限，第一次静音时引导一次。
-        if (on && MuteCore.shouldAskWriteSettings(this)) {
-            MuteCore.markAskedWriteSettings(this);
-            Toast.makeText(getApplicationContext(), R.string.toast_need_write, Toast.LENGTH_LONG).show();
-            openWriteSettings(this);
-        }
+                toast(app, on ? R.string.toast_muted : R.string.toast_unmuted, Toast.LENGTH_SHORT);
+                if (on && !ok) {
+                    toast(app, R.string.toast_need_policy, Toast.LENGTH_LONG);
+                    openPolicySettings(app);
+                    return;
+                }
+                if (on && MuteCore.shouldAskWriteSettings(app)) {
+                    MuteCore.markAskedWriteSettings(app);
+                    toast(app, R.string.toast_need_write, Toast.LENGTH_LONG);
+                    openWriteSettings(app);
+                }
+            }
+        }, "mute-toggle").start();
+    }
+
+    private static void toast(final Context c, final int res, final int duration) {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                Toast.makeText(c, res, duration).show();
+            }
+        });
     }
 
     private static void openNotificationSettings(Context c) {

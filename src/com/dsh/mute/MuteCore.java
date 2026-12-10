@@ -15,6 +15,8 @@ import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 静音/恢复的核心。设计目标是通用：
@@ -47,6 +49,9 @@ public final class MuteCore {
             AudioManager.STREAM_NOTIFICATION,
             STREAM_BT_SCO,
     };
+
+    /** 日志走后台，不拖慢主路径。 */
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
 
     private static final String ON_ALIAS = "com.dsh.mute.OnAlias";
     private static final String OFF_ALIAS = "com.dsh.mute.OffAlias";
@@ -336,14 +341,25 @@ public final class MuteCore {
         return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
     }
 
-    static void writeLog(Context c, String text) {
+    static void writeLog(final Context c, final String text) {
+        final Context app = c.getApplicationContext();
         try {
-            File dir = c.getExternalFilesDir(null);
-            if (dir == null) return;
-            if (!dir.exists()) dir.mkdirs();
-            FileOutputStream out = new FileOutputStream(new File(dir, "log.txt"), true);
-            out.write(text.getBytes("UTF-8"));
-            out.close();
+            IO.execute(new Runnable() {
+                @Override
+                public void run() {
+                    FileOutputStream out = null;
+                    try {
+                        File dir = app.getExternalFilesDir(null);
+                        if (dir == null) return;
+                        if (!dir.exists()) dir.mkdirs();
+                        out = new FileOutputStream(new File(dir, "log.txt"), true);
+                        out.write(text.getBytes("UTF-8"));
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (out != null) try { out.close(); } catch (Exception ignored) {}
+                    }
+                }
+            });
         } catch (Exception ignored) {}
     }
 }
